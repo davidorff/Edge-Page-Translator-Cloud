@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: edge-page-translator-${{ github.ref }}
@@ -65,10 +65,36 @@ jobs:
           Compress-Archive -Path "build/extension/*" -DestinationPath $zip -Force
           "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Upload short-lived test package
-        uses: actions/upload-artifact@v4
-        with:
-          name: Edge-Page-Translator-Cloud-${{ github.run_number }}
-          path: ${{ env.PACKAGE_PATH }}
-          if-no-files-found: error
-          retention-days: 1
+      - name: Publish Draft Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh --version
+          $manifest = Get-Content "build/extension/manifest.json" -Raw | ConvertFrom-Json
+          $tag = "v$($manifest.version)"
+          $notes = @"
+          ## Edge Page Translator $tag
+
+          Initial Cloud build for Microsoft Edge.
+
+          - Uses Edge-managed on-device Translator and Language Detector APIs.
+          - Japanese reading and IPA are approximate; Japanese TTS depends on an installed Japanese voice.
+          - Requires a compatible Microsoft Edge version with Translator API support.
+          - No paid translation API or bundled translation model.
+          "@
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          Set-Content -Path $notesPath -Value $notes -Encoding utf8
+          $existingDraft = gh release view $tag --json isDraft --jq ".isDraft" 2>$null
+          $viewExit = $LASTEXITCODE
+          if ($viewExit -eq 0) {
+            if ($existingDraft.Trim() -ne "true") {
+              throw "Release $tag already exists and is not a draft. Refusing to overwrite it."
+            }
+            gh release upload $tag $env:PACKAGE_PATH --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Draft release asset upload failed." }
+          } else {
+            gh release create $tag $env:PACKAGE_PATH --draft --title "Edge Page Translator $tag" --notes-file $notesPath --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Draft release creation failed." }
+          }
+          gh release view $tag --json isDraft,assets --jq "{draft: .isDraft, assets: [.assets[].name]}"
