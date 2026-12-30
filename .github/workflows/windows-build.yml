@@ -34,7 +34,7 @@ jobs:
           $bytes = [Convert]::FromBase64String((Get-Content $payload -Raw).Trim())
           [IO.File]::WriteAllBytes($archive, $bytes)
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "380fd70c0ea3b02e1197778c5f1ef338bc34b332a67a1595387fd6c05207e048") {
+          if ($hash -ne "78fe24b7bbd2416c3cc21f9e6d31db4792f716ed2f3fb97cdd3e1e386edaba18") {
             throw "Source snapshot SHA-256 mismatch: $hash"
           }
           $source = Join-Path $env:RUNNER_TEMP "ept-source"
