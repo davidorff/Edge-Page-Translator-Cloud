@@ -33,12 +33,12 @@ jobs:
           $partFiles = @(Get-ChildItem -Path $partsDir -Filter "*.b64" -File | Sort-Object Name)
           if ($partFiles.Count -ne 7) { throw "Expected 7 source parts, found $($partFiles.Count)." }
           $encoded = -join ($partFiles | ForEach-Object { (Get-Content $_.FullName -Raw).Trim() })
-          if ($encoded.Length -ne 27964) { throw "Base64 source length mismatch: $($encoded.Length)." }
+          if ($encoded.Length -ne 27992) { throw "Base64 source length mismatch: $($encoded.Length)." }
           $archive = Join-Path $env:RUNNER_TEMP "ept-v020-source.tar.xz"
           $bytes = [Convert]::FromBase64String($encoded)
           [IO.File]::WriteAllBytes($archive, $bytes)
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "fea1a64e6fc38ec06a123b9769b1d8b14b3303de5cd1f93707110ae01c9625fd") {
+          if ($hash -ne "47631fa81e81819a55b019d3b2397d4dcbc3823962359fdb2901c3929c4ba69b") {
             throw "v0.2.0 source SHA-256 mismatch: $hash"
           }
           $source = Join-Path $env:RUNNER_TEMP "ept-v020-source"
