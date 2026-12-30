@@ -1,0 +1,74 @@
+name: Edge Page Translator Cloud Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-page-translator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore source snapshot
+        shell: pwsh
+        run: |
+          $payload = Join-Path $env:GITHUB_WORKSPACE "bootstrap/ept-code.tar.xz.b64"
+          if (-not (Test-Path $payload)) { throw "Source payload is missing." }
+          $archive = Join-Path $env:RUNNER_TEMP "ept-code.tar.xz"
+          $bytes = [Convert]::FromBase64String((Get-Content $payload -Raw).Trim())
+          [IO.File]::WriteAllBytes($archive, $bytes)
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "380fd70c0ea3b02e1197778c5f1ef338bc34b332a67a1595387fd6c05207e048") {
+            throw "Source snapshot SHA-256 mismatch: $hash"
+          }
+          $source = Join-Path $env:RUNNER_TEMP "ept-source"
+          New-Item -ItemType Directory -Path $source -Force | Out-Null
+          tar -xJf $archive -C $source
+          if (-not (Test-Path (Join-Path $source "package.json"))) { throw "Extracted source is incomplete." }
+          Get-ChildItem -Force $source | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $env:GITHUB_WORKSPACE -Recurse -Force
+          }
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Validate extension package
+        run: npm run validate
+
+      - name: Package extension
+        shell: pwsh
+        run: |
+          $manifest = Get-Content "build/extension/manifest.json" -Raw | ConvertFrom-Json
+          $zip = "Edge-Page-Translator-v$($manifest.version)-${{ github.run_number }}.zip"
+          Compress-Archive -Path "build/extension/*" -DestinationPath $zip -Force
+          "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload short-lived test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Edge-Page-Translator-Cloud-${{ github.run_number }}
+          path: ${{ env.PACKAGE_PATH }}
+          if-no-files-found: error
+          retention-days: 1
