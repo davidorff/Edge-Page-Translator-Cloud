@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,19 +25,23 @@ jobs:
         with:
           node-version: 22
 
-      - name: Restore source snapshot
+      - name: Restore v0.2.0 source snapshot
         shell: pwsh
         run: |
-          $payload = Join-Path $env:GITHUB_WORKSPACE "bootstrap/ept-code.tar.xz.b64"
-          if (-not (Test-Path $payload)) { throw "Source payload is missing." }
-          $archive = Join-Path $env:RUNNER_TEMP "ept-code.tar.xz"
-          $bytes = [Convert]::FromBase64String((Get-Content $payload -Raw).Trim())
+          $partsDir = Join-Path $env:GITHUB_WORKSPACE "bootstrap/v0.2.0"
+          if (-not (Test-Path $partsDir)) { throw "v0.2.0 source parts are missing." }
+          $partFiles = @(Get-ChildItem -Path $partsDir -Filter "*.b64" -File | Sort-Object Name)
+          if ($partFiles.Count -ne 7) { throw "Expected 7 source parts, found $($partFiles.Count)." }
+          $encoded = -join ($partFiles | ForEach-Object { (Get-Content $_.FullName -Raw).Trim() })
+          if ($encoded.Length -ne 27964) { throw "Base64 source length mismatch: $($encoded.Length)." }
+          $archive = Join-Path $env:RUNNER_TEMP "ept-v020-source.tar.xz"
+          $bytes = [Convert]::FromBase64String($encoded)
           [IO.File]::WriteAllBytes($archive, $bytes)
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "78fe24b7bbd2416c3cc21f9e6d31db4792f716ed2f3fb97cdd3e1e386edaba18") {
-            throw "Source snapshot SHA-256 mismatch: $hash"
+          if ($hash -ne "fea1a64e6fc38ec06a123b9769b1d8b14b3303de5cd1f93707110ae01c9625fd") {
+            throw "v0.2.0 source SHA-256 mismatch: $hash"
           }
-          $source = Join-Path $env:RUNNER_TEMP "ept-source"
+          $source = Join-Path $env:RUNNER_TEMP "ept-v020-source"
           New-Item -ItemType Directory -Path $source -Force | Out-Null
           tar -xJf $archive -C $source
           if (-not (Test-Path (Join-Path $source "package.json"))) { throw "Extracted source is incomplete." }
@@ -48,7 +52,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Run unit tests
+      - name: Run unit and regression tests
         run: npm test
 
       - name: Build extension
@@ -61,9 +65,18 @@ jobs:
         shell: pwsh
         run: |
           $manifest = Get-Content "build/extension/manifest.json" -Raw | ConvertFrom-Json
+          if ($manifest.version -ne "0.2.0") { throw "Unexpected extension version: $($manifest.version)" }
           $zip = "Edge-Page-Translator-v$($manifest.version)-${{ github.run_number }}.zip"
           Compress-Archive -Path "build/extension/*" -DestinationPath $zip -Force
           "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload short-lived test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Edge-Page-Translator-Cloud-${{ github.run_number }}
+          path: ${{ env.PACKAGE_PATH }}
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Publish Draft Release
         shell: pwsh
@@ -76,12 +89,14 @@ jobs:
           $notes = @"
           ## Edge Page Translator $tag
 
-          Initial Cloud build for Microsoft Edge.
+          Mixed-language page translation improvements.
 
-          - Uses Edge-managed on-device Translator and Language Detector APIs.
-          - Japanese reading and IPA are approximate; Japanese TTS depends on an installed Japanese voice.
-          - Requires a compatible Microsoft Edge version with Translator API support.
-          - No paid translation API or bundled translation model.
+          - Korean text is preserved while English, Japanese, and other detected languages are translated to Korean.
+          - Translation mode persists across navigation and newly opened tabs until closed with X or Escape.
+          - Source-language override, YouTube SPA handling, faster cached/concurrent translation.
+          - Selection popup dismisses on outside click; selection button is 30% smaller.
+          - Japanese pronunciation uses word-aware spacing for kana, Hepburn romanization, and approximate IPA.
+          - Uses Edge-managed on-device translation models; no paid translation API.
           "@
           $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
           Set-Content -Path $notesPath -Value $notes -Encoding utf8
